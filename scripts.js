@@ -877,6 +877,12 @@ function generateI18nTags() {
                 element.setAttribute('data-i18n', translationKey);
 
             } else if (hasTextNodes && hasElementNodes && element.getAttribute('data-i18n') === null) {
+                // Paragraph with bold/italic words: remember its whole text, so a
+                // translation of the whole paragraph can replace it (translateContent).
+                const wholeKey = wholeParagraphKey(element);
+                if (wholeKey) {
+                    element.setAttribute('data-i18n-whole', wholeKey);
+                }
                 const shouldExclude = isExcludedElement(element);
                 if (!shouldExclude) {
                     const childNodes = Array.from(element.childNodes);
@@ -929,6 +935,37 @@ const observer = new MutationObserver(mutationsList => {
         }
     }
 });
+
+// Paragraphs with bold/italic words but no links (e.g. "Open on <strong>Sunday</strong>
+// from 11:30") are otherwise translated only word group by word group, in the English
+// order. Their whole text, spaces collapsed, is a key of its own: when the JSON has a
+// translation for it, that translation (which may carry its own <strong> tags) replaces
+// the whole paragraph. Without one, nothing changes.
+const WHOLE_PARAGRAPH_INLINE_TAGS = ['strong', 'b', 'em', 'i', 'u', 'span', 'br', 'sup', 'sub', 'small'];
+
+function wholeParagraphKey(element) {
+    const tagName = element.tagName.toLowerCase();
+    if (['script', 'style', 'html', 'head', 'body', 'title', 'noscript', 'textarea', 'select', 'option', 'button'].includes(tagName)) {
+        return null;
+    }
+    const descendants = Array.from(element.querySelectorAll('*'));
+    const onlyInlineFormatting = descendants.every(node => WHOLE_PARAGRAPH_INLINE_TAGS.includes(node.tagName.toLowerCase()));
+    if (!onlyInlineFormatting) {
+        return null;
+    }
+    const id = element.getAttribute('id');
+    const isPrice = id === 'price_sr' || id === 'price_me' || id === 'price_hu' || element.classList.contains('price-text');
+    const isRemainingTime = element.classList.contains('vjs-remaining-time-display');
+    const isPaginationText = id === 'page-container';
+    const isLanguageText = id === 'region-language';
+    const isCmsCount = element.hasAttribute('fs-cmsload-element') && ['visible-count', 'items-count'].includes(element.getAttribute('fs-cmsload-element'));
+    const isSortPrice = element.closest('[fs-cmssort-field="price"], .price-text-tudor') !== null;
+    if (isPrice || isRemainingTime || isPaginationText || isLanguageText || isCmsCount || isSortPrice) {
+        return null;
+    }
+    const key = element.textContent.replace(/\s+/g, ' ').trim();
+    return key || null;
+}
 
 function isExcludedElement(element) {
     const tagName = element.tagName.toLowerCase();
@@ -1035,6 +1072,20 @@ function translateMetaTagContent(translationKey) {
 }
 
 function translateContent() {
+    // Whole-paragraph translations first (see wholeParagraphKey). The attribute is
+    // removed once applied; the paragraph's old word-group elements go with it.
+    if (i18next.language !== 'en') {
+        document.querySelectorAll('[data-i18n-whole]').forEach(element => {
+            const wholeKey = element.getAttribute('data-i18n-whole').trim();
+            const wholeTranslation = i18next.t(wholeKey);
+            if (!wholeTranslation || wholeTranslation === wholeKey) {
+                return;
+            }
+            element.removeAttribute('data-i18n-whole');
+            element.innerHTML = wholeTranslation.replace(/(?:\r\n|\r|\n)/g, '<br>');
+        });
+    }
+
     const elements = document.querySelectorAll('[data-i18n]');
     elements.forEach(element => {
         const translationKey = element.getAttribute('data-i18n').trim();
